@@ -1,0 +1,36 @@
+name: Synchro EDT Pronote
+
+on:
+  schedule:
+    - cron: "7 */2 * * *"   # toutes les 2 heures
+  workflow_dispatch:         # bouton « Run workflow » pour lancer à la main
+
+concurrency:
+  group: edt-pronote
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TZ: Europe/Paris
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Installer
+        working-directory: sync
+        run: npm ci --no-audit --no-fund
+      - name: Synchroniser l'emploi du temps
+        working-directory: sync
+        run: node sync.mjs
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+          OWNER_EMAIL: ericmaro663@gmail.com
+          PRONOTE_QR: ${{ secrets.PRONOTE_QR }}
+          PRONOTE_PIN: ${{ secrets.PRONOTE_PIN }}

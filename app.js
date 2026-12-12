@@ -202,6 +202,7 @@ function listen() {
     snap.docs.forEach((d) => {
       if (d.id === 'stats') S.stats = { ratios: {}, ...d.data() };
       if (d.id === 'settings') S.settings = d.data();
+      if (d.id === 'sync') S.sync = d.data();
     });
     if (S.settings.theme) applyTheme(S.settings.theme, false);
     S.loaded.settings = true; afterData();
@@ -661,7 +662,7 @@ function viewEdt() {
       h('div', { class: 'days' }, days.map((d) => h('button', { class: `${d === e.sel ? 'on' : ''} ${d === S.today ? 'today' : ''}`, onclick: () => { e.sel = d; render(); } },
         h('span', null, L.shortDay(d)), h('b', null, L.parseDay(d).getDate())))),
       h('button', { class: 'icon-btn', style: 'width:36px;height:36px', 'aria-label': 'Semaine suivante', onclick: () => setWeek(1) }, icon('right', 16))),
-    !hasAny ? h('div', { class: 'card' }, h('b', null, 'Importe ton emploi du temps'),
+    !hasAny && !(S.sync && S.sync.ok) ? h('div', { class: 'card' }, h('b', null, 'Importe ton emploi du temps'),
       h('div', { class: 'small muted', style: 'line-height:1.5' }, 'Dans Pronote : onglet Emploi du temps → icône iCal (exporter) → télécharge le fichier .ics. Puis choisis-le ici. À refaire quand l\'EDT change.'),
       icsButton()) : null,
     e.error ? h('div', { class: 'card', style: 'border-color:var(--danger)' }, h('b', { class: 'danger-text' }, 'L\'emploi du temps n\'a pas pu être mis à jour'), h('div', { class: 'small', style: 'overflow-wrap:anywhere' }, e.error)) : null,
@@ -672,7 +673,19 @@ function viewEdt() {
     h('div', null,
       h('div', { class: 'label', style: 'margin:8px 0 4px' }, `Tâches · ${L.dayLabel(e.sel, S.today)}`),
       tasks.length ? tasks.map(taskRow) : h('div', { class: 'muted small' }, 'Aucune tâche ce jour-là.')),
-    wkData && wkData.updatedAt && wkData.updatedAt.toDate ? h('div', { class: 'xs muted row' }, icon('refresh', 13), `Importé ${wkData.updatedAt.toDate().toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`) : null);
+    syncLine(),
+    wkData && wkData.updatedAt && wkData.updatedAt.toDate ? h('div', { class: 'xs muted row' }, icon('refresh', 13), `${wkData.source === 'pronote' ? 'Synchronisé' : 'Importé'} ${wkData.updatedAt.toDate().toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`) : null);
+}
+// État de la synchro automatique (GitHub Actions, toutes les 2 h)
+function syncLine() {
+  const y = S.sync;
+  if (!y) return null;
+  const when = (t) => (t && t.toDate ? t.toDate().toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'jamais');
+  if (y.ok) return h('div', { class: 'xs muted' }, `Synchro Pronote automatique toutes les 2 h · dernière réussie : ${when(y.lastSuccess)}`);
+  return h('div', { class: 'card', style: 'border-color:var(--danger)' },
+    h('b', { class: 'danger-text' }, 'La synchro automatique avec Pronote a échoué'),
+    h('div', { class: 'small', style: 'overflow-wrap:anywhere' }, y.error || 'Erreur inconnue'),
+    h('div', { class: 'xs muted' }, `Essai : ${when(y.lastRun)} · dernière réussie : ${when(y.lastSuccess)}. Détails : GitHub → dépôt ma-journee → Actions.`));
 }
 function lessonRow(l, hhmm) {
   const day = L.dayKey(new Date(l.start));

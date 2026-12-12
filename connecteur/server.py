@@ -372,7 +372,7 @@ def emploi_du_temps(date: str = "aujourdhui") -> str:
     active = [x for x in lessons if not x[2].get("canceled")]
     for st, en, l in lessons:
         extra = ", ".join((l.get("rooms") or []) + (l.get("teachers") or []))
-        out.append(f"  {st:%H:%M}-{en:%H:%M} {l.get('subject')}" + (f" ({extra})" if extra else "") + (" — ANNULÉ" if l.get("canceled") else ""))
+        out.append(f"  {st:%H:%M}-{en:%H:%M} {l.get('subject')}" + (f" ({extra})" if extra else "") + (" — ANNULÉ" if l.get("canceled") else (f" — {l['status']}" if l.get("status") else "")))
     for (s1, e1, _), (s2, e2, _) in zip(active, active[1:]):
         gap = (s2 - e1).total_seconds() / 60
         if gap >= 30:

@@ -7,7 +7,7 @@ Site : **https://awabeleperdu.github.io/ma-journee/**
 - Projet Firebase **ma-journee-259b1** (plan gratuit Spark, séparé de Hifz) : connexion Google activée, base Firestore à Paris (europe-west9) en mode production, règles de `firestore.rules` publiées, appli web enregistrée, domaine `awabeleperdu.github.io` autorisé.
 - `config.js` est rempli avec la configuration de ce projet.
 - Le code est sur GitHub, servi par GitHub Pages depuis la racine du dépôt.
-- Pas de serveur pour l'emploi du temps : il s'importe depuis Pronote (fichier iCal .ics).
+- Emploi du temps : synchro automatique toutes les 2 h via GitHub Actions (gratuit, sans serveur).
 
 Fichiers du dépôt :
 
@@ -15,6 +15,7 @@ Fichiers du dépôt :
 index.html, app.js, logic.js, config.js, styles.css, theme.js, sw.js, manifest.webmanifest, icons/
 firestore.rules      → règles Firestore (déjà publiées ; à recoller dans la console si tu les modifies)
 connecteur/          → connecteur Claude (MCP), hébergé sur Render comme le connecteur Gmail
+sync/ + .github/     → synchro automatique de l'EDT Pronote (GitHub Actions)
 ```
 
 ⚠️ Si ton navigateur traduit les pages GitHub, il peut afficher des noms de fichiers traduits (« logique.js » au lieu de `logic.js`). Les vrais noms sont ceux ci-dessus.
@@ -34,11 +35,23 @@ par
 `return request.auth != null && request.auth.uid == uid && uid == 'TON_UID';`
 (ton UID est dans Firebase → Authentication → Utilisateurs), puis republie les règles.
 
-## Emploi du temps (sans serveur)
+## Emploi du temps : synchro automatique avec Pronote
 
-Dans Pronote : onglet **Emploi du temps** → icône **iCal** (exporter) → télécharge le fichier `.ics`.
-Dans le site : onglet **EDT** (ou ⚙️ Réglages) → **Importer un fichier .ics**. À refaire quand ton EDT change.
-Tu peux aussi coller le lien iCal dans Réglages : le site essaie de se mettre à jour tout seul, mais ça ne marche que si Pronote autorise la lecture depuis un autre site (sinon un message rouge le dit, et tu restes sur l'import de fichier).
+GitHub Actions (gratuit, dossier `sync/` + `.github/workflows/edt.yml`) récupère ton emploi du temps Pronote **toutes les 2 heures** (10 semaines à l'avance, cours annulés et DS compris) et le met dans le site. Seulement l'EDT : ni notes, ni devoirs.
+
+Mise en place (une seule fois), dans GitHub → dépôt `ma-journee` → Settings → Secrets and variables → Actions → **New repository secret** :
+
+1. `FIREBASE_SA` : le contenu JSON complet de la clé de compte de service Firebase (le même que pour Render).
+2. `PRONOTE_PIN` : un code à 4 chiffres que tu choisis.
+3. `PRONOTE_QR` : sur Pronote (navigateur), clique l'icône **QR code** en haut à côté de ton nom, tape le PIN choisi, puis scanne le QR code avec l'appareil photo de ton téléphone : copie le texte obtenu (il commence par `{"jeton":`) et colle-le ici. Le QR code expire au bout de quelques minutes : fais l'étape 4 juste après.
+4. Onglet **Actions** → « Synchro EDT Pronote » → **Run workflow**.
+
+Ensuite tout est automatique. L'état de la synchro (dernière réussite ou erreur) s'affiche en bas de l'onglet EDT du site. Le jeton Pronote est renouvelé à chaque passage et rangé dans une partie de la base qu'aucun client ne peut lire ; ton mot de passe n'est jamais utilisé.
+
+Si un jour la synchro échoue avec une erreur de connexion, refais les étapes 3 et 4 (nouveau QR code).
+GitHub met en pause les tâches planifiées d'un dépôt public sans aucun commit pendant 60 jours : si ça arrive, un clic sur « Enable workflow » dans l'onglet Actions suffit.
+
+Secours : onglet EDT → « Importer un fichier .ics ».
 
 ## Connecteur Claude (dossier `connecteur/`)
 

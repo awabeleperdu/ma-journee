@@ -1,0 +1,10 @@
+{
+  "name": "ma-journee-sync",
+  "private": true,
+  "type": "module",
+  "description": "Synchro automatique de l'emploi du temps Pronote vers Ma journée",
+  "dependencies": {
+    "firebase-admin": "^12.7.0",
+    "pawnote": "^1.6.2"
+  }
+}
