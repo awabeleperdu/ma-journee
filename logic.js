@@ -201,3 +201,62 @@ export function safeUrl(u) {
   } catch { return null; }
 }
 export function clampStr(s, max) { return String(s ?? '').slice(0, max); }
+
+// ---------- Import iCal (.ics) de l'emploi du temps Pronote ----------
+// Renvoie [{ id, subject, start(ms), end(ms), rooms[], teachers[], canceled }]
+function icsUnescape(s) { return s.replace(/\\n/gi, '\n').replace(/\\,/g, ',').replace(/\;/g, ';').replace(/\\\\/g, '\\'); }
+function icsDate(value, params) {
+  const m = value.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/);
+  if (!m) return null;
+  const [, y, mo, d, hh = '0', mi = '0', ss = '0', z] = m;
+  if (z) return Date.UTC(+y, +mo - 1, +d, +hh, +mi, +ss);
+  // Heure « flottante » ou avec TZID (Pronote : Europe/Paris) → heure locale du téléphone
+  return new Date(+y, +mo - 1, +d, +hh, +mi, +ss).getTime();
+}
+export function parseIcs(text) {
+  const lines = String(text).replace(/\r\n/g, '\n').replace(/\n[ \t]/g, '').split('\n');
+  const out = [];
+  let ev = null;
+  for (const line of lines) {
+    if (line === 'BEGIN:VEVENT') { ev = {}; continue; }
+    if (line === 'END:VEVENT') {
+      if (ev && ev.start && ev.end) {
+        const desc = ev.description || '';
+        const teachers = [...desc.matchAll(/(?:Professeur|Enseignant|Prof\.?)s?\s*:\s*([^\n]+)/gi)].map((x) => x[1].trim()).slice(0, 4);
+        out.push({
+          id: String(ev.uid || `${ev.start}-${ev.summary}`).slice(0, 200),
+          subject: (ev.summary || 'Cours').trim().slice(0, 120),
+          start: ev.start, end: ev.end,
+          rooms: ev.location ? ev.location.split(/[,;]/).map((s) => s.trim()).filter(Boolean).slice(0, 4) : [],
+          teachers,
+          canceled: /CANCELLED/i.test(ev.status || '') || /annul/i.test(ev.summary || '')
+        });
+      }
+      ev = null; continue;
+    }
+    if (!ev) continue;
+    const i = line.indexOf(':');
+    if (i < 0) continue;
+    const [name, ...params] = line.slice(0, i).split(';');
+    const value = line.slice(i + 1);
+    switch (name.toUpperCase()) {
+      case 'DTSTART': ev.start = icsDate(value, params); break;
+      case 'DTEND': ev.end = icsDate(value, params); break;
+      case 'SUMMARY': ev.summary = icsUnescape(value); break;
+      case 'LOCATION': ev.location = icsUnescape(value); break;
+      case 'DESCRIPTION': ev.description = icsUnescape(value); break;
+      case 'STATUS': ev.status = value; break;
+      case 'UID': ev.uid = value; break;
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+// Regroupe les cours par semaine (clé = lundi AAAA-MM-JJ)
+export function groupByWeek(lessons) {
+  const weeks = {};
+  for (const l of lessons) {
+    const wk = mondayOf(dayKey(new Date(l.start)));
+    (weeks[wk] = weeks[wk] || []).push(l);
+  }
+  return weeks;
+}

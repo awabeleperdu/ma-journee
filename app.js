@@ -137,9 +137,9 @@ try {
 // =====================================================================
 const S = {
   user: null, today: L.dayKey(), view: 'today',
-  tasks: [], revisions: [], recurring: [], days: {}, stats: { ratios: {} }, settings: {}, pronote: { hw: {} },
+  tasks: [], revisions: [], recurring: [], days: {}, stats: { ratios: {} }, settings: {},
   loaded: { tasks: false, settings: false },
-  showDone: false, edt: { weekStart: L.mondayOf(L.dayKey()), sel: L.dayKey(), data: null, loading: false, error: null },
+  showDone: false, edt: { weekStart: L.mondayOf(L.dayKey()), sel: L.dayKey(), loading: false, error: null }, edtWeeks: {},
   focus: null, session: null, reportShown: false
 };
 let unsubs = [];
@@ -195,11 +195,13 @@ function listen() {
   unsubs.push(F.onSnapshot(col('days'), (snap) => {
     S.days = {}; snap.docs.forEach((d) => { S.days[d.id] = d.data(); }); afterData();
   }, onErr('des points')));
+  unsubs.push(F.onSnapshot(col('edt'), (snap) => {
+    S.edtWeeks = {}; snap.docs.forEach((d) => { S.edtWeeks[d.id] = d.data(); }); afterData();
+  }, onErr("de l'emploi du temps")));
   unsubs.push(F.onSnapshot(col('meta'), (snap) => {
     snap.docs.forEach((d) => {
       if (d.id === 'stats') S.stats = { ratios: {}, ...d.data() };
       if (d.id === 'settings') S.settings = d.data();
-      if (d.id === 'pronote') S.pronote = { hw: {}, ...d.data() };
     });
     if (S.settings.theme) applyTheme(S.settings.theme, false);
     S.loaded.settings = true; afterData();
@@ -402,7 +404,7 @@ function render() {
   if (S.focus) document.body.append(renderFocus());
   tick();
 }
-function go(view) { S.view = view; window.scrollTo(0, 0); render(); if (view === 'edt' && !S.edt.data && !S.edt.loading) loadEdt(); }
+function go(view) { S.view = view; window.scrollTo(0, 0); render(); }
 function nav() {
   const inboxCount = S.tasks.filter((t) => !t.date && !t.done).length;
   const revCount = dueRevisions().length;
@@ -583,76 +585,89 @@ function viewSession() {
 }
 
 // ---------- EDT (Pronote via ton serveur) ----------
-async function loadEdt(force) {
-  const url = (S.settings.serverUrl || '').replace(/\/+$/, '');
-  const ws = S.edt.weekStart;
-  const cacheKey = 'edt_' + ws;
-  if (!force) {
-    try { const c = JSON.parse(localStorage.getItem(cacheKey) || 'null'); if (c) { S.edt.data = c; render(); if (Date.now() - c.fetchedAt < 15 * 60000) return; } } catch {}
+// Import de l'EDT : fichier .ics exporté de Pronote, ou lien iCal (si Pronote autorise la lecture depuis le site)
+async function importIcsText(text, source) {
+  const all = L.parseIcs(text);
+  if (!all.length) throw new Error("Aucun cours trouvé dans ce fichier. Vérifie que c'est bien l'export iCal (.ics) de l'emploi du temps Pronote.");
+  const min = L.addDays(L.mondayOf(S.today), -7), max = L.addDays(L.mondayOf(S.today), 7 * 30);
+  const weeks = Object.entries(L.groupByWeek(all)).filter(([wk]) => wk >= min && wk <= max);
+  const batch = F.writeBatch(db);
+  for (const [wk, ls] of weeks) {
+    batch.set(ref('edt', wk), {
+      lessons: ls.slice(0, 150).map((l) => ({ id: l.id, subject: l.subject, start: l.start, end: l.end, rooms: l.rooms, teachers: l.teachers, canceled: l.canceled })),
+      source, updatedAt: now()
+    });
   }
-  if (!url) { S.edt.error = null; render(); return; }
-  S.edt.loading = true; S.edt.error = null; render();
+  await batch.commit();
+  return { count: weeks.reduce((n, [, ls]) => n + ls.length, 0), weeks: weeks.length };
+}
+function pickIcsFile() {
+  const inp = h('input', { type: 'file', accept: '.ics,text/calendar', style: 'display:none' });
+  inp.addEventListener('change', async () => {
+    const f = inp.files && inp.files[0];
+    inp.remove();
+    if (!f) return;
+    if (f.size > 5 * 1024 * 1024) return showError('Import EDT', new Error('Fichier trop gros (5 Mo max).'));
+    S.edt.loading = true; S.edt.error = null; render();
+    try { const r = await importIcsText(await f.text(), 'fichier'); toast(`${r.count} cours importés (${r.weeks} semaines)`); }
+    catch (e) { S.edt.error = e.message; showError('Import EDT', e); }
+    finally { S.edt.loading = false; render(); }
+  });
+  document.body.append(inp);
+  inp.click();
+}
+async function refreshFromLink(silent) {
+  const url = S.settings.icalUrl;
+  if (!url) return pickIcsFile();
+  S.edt.loading = true; S.edt.error = null; if (!silent) render();
   try {
-    const token = await S.user.getIdToken();
-    const res = await fetch(`${url}/api/week?start=${ws}`, { headers: { Authorization: 'Bearer ' + token } });
-    let body = null; try { body = await res.json(); } catch {}
-    if (!res.ok) throw new Error((body && body.error) || `Le serveur a répondu ${res.status}`);
-    body.fetchedAt = Date.now();
-    S.edt.data = body;
-    try { localStorage.setItem(cacheKey, JSON.stringify(body)); } catch {}
-    importHomework(body.homework || []);
+    let res;
+    try { res = await fetch(url, { cache: 'no-store' }); }
+    catch (e) { throw new Error("Pronote bloque la lecture directe de ce lien depuis le site (sécurité CORS du navigateur). Utilise plutôt « Importer un fichier .ics » : télécharge l'export iCal dans Pronote puis choisis le fichier."); }
+    if (!res.ok) throw new Error(`Pronote a répondu ${res.status}. Le lien iCal a peut-être changé : recopie-le depuis Pronote.`);
+    const r = await importIcsText(await res.text(), 'lien');
+    try { localStorage.setItem('icalOk', S.today); } catch {}
+    if (!silent) toast(`${r.count} cours mis à jour`);
   } catch (e) {
-    S.edt.error = (e && e.message) || String(e);
-    if (e instanceof TypeError) S.edt.error += ' (serveur injoignable : vérifie l\'adresse dans Réglages, que le serveur tourne, et le HTTPS)';
+    try { localStorage.removeItem('icalOk'); } catch {}
+    S.edt.error = e.message; if (!silent) showError('Mise à jour de l\'EDT', e);
   } finally { S.edt.loading = false; render(); }
 }
-async function importHomework(list) {
-  const known = S.pronote.hw || {};
-  const fresh = list.filter((a) => !a.done && !known[a.id] && L.dayKey(new Date(a.deadline)) >= S.today);
-  if (!fresh.length) return;
-  const batch = F.writeBatch(db);
-  const marks = {};
-  for (const a of fresh.slice(0, 40)) {
-    const deadline = L.dayKey(new Date(a.deadline));
-    const date = L.addDays(deadline, -1) >= S.today ? L.addDays(deadline, -1) : S.today;
-    const id = ('hw_' + a.id).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120);
-    batch.set(F.doc(col('tasks'), id), taskData({ title: `${a.subject} : ${a.description}`.slice(0, 200), cat: 'bts', est: a.length || 30, date, source: 'pronote' }));
-    marks[a.id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 100)] = true;
-  }
-  const hw = { ...known, ...marks };
-  const keys = Object.keys(hw); if (keys.length > 400) keys.slice(0, keys.length - 400).forEach((k) => delete hw[k]);
-  batch.set(ref('meta', 'pronote'), { hw, updatedAt: now() });
-  await act('Import des devoirs Pronote', () => batch.commit());
-  toast(`${fresh.length} devoir(s) Pronote ajouté(s)`);
-}
+// Mise à jour automatique une fois par jour si le lien a déjà marché sur cet appareil
+setTimeout(() => {
+  try { const ok = localStorage.getItem('icalOk'); if (ok && ok !== S.today && S.user && S.settings.icalUrl) refreshFromLink(true); } catch {}
+}, 4000);
 function viewEdt() {
   const e = S.edt;
   const days = Array.from({ length: 6 }, (_, i) => L.addDays(e.weekStart, i));
-  const lessons = ((e.data && e.data.lessons) || []).filter((l) => L.dayKey(new Date(l.start)) === e.sel).sort((a, b) => a.start - b.start);
+  const wkData = S.edtWeeks[e.weekStart];
+  const lessons = ((wkData && wkData.lessons) || []).filter((l) => L.dayKey(new Date(l.start)) === e.sel).sort((a, b) => a.start - b.start);
   const tasks = S.tasks.filter((t) => t.date === e.sel).sort(sortTasks);
   const hhmm = (ms) => { const d = new Date(ms); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
   const free = L.freeSlots(lessons, 30);
   const items = [...lessons.map((l) => ({ type: 'l', at: l.start, l })), ...free.map((f) => ({ type: 'f', at: f.start, f }))].sort((a, b) => a.at - b.at);
-  const setWeek = (n) => { e.weekStart = L.addDays(e.weekStart, 7 * n); e.sel = e.weekStart; e.data = null; loadEdt(); };
+  const setWeek = (n) => { e.weekStart = L.addDays(e.weekStart, 7 * n); e.sel = e.weekStart; render(); };
+  const hasAny = Object.keys(S.edtWeeks).length > 0;
   return h('div', { class: 'page' },
     topBar(L.longDate(e.sel), 'Emploi du temps', [
-      h('button', { class: 'icon-btn', 'aria-label': 'Actualiser', onclick: () => loadEdt(true), disabled: e.loading }, icon('refresh', 18))]),
+      h('button', { class: 'icon-btn', 'aria-label': S.settings.icalUrl ? 'Mettre à jour depuis Pronote' : 'Importer un fichier .ics', onclick: () => refreshFromLink(false), disabled: e.loading }, icon('refresh', 18))]),
     h('div', { class: 'daybar' },
       h('button', { class: 'icon-btn', style: 'width:36px;height:36px', 'aria-label': 'Semaine précédente', onclick: () => setWeek(-1) }, icon('left', 16)),
       h('div', { class: 'days' }, days.map((d) => h('button', { class: `${d === e.sel ? 'on' : ''} ${d === S.today ? 'today' : ''}`, onclick: () => { e.sel = d; render(); } },
         h('span', null, L.shortDay(d)), h('b', null, L.parseDay(d).getDate())))),
       h('button', { class: 'icon-btn', style: 'width:36px;height:36px', 'aria-label': 'Semaine suivante', onclick: () => setWeek(1) }, icon('right', 16))),
-    !S.settings.serverUrl ? h('div', { class: 'tip' }, 'Pour voir ton emploi du temps Pronote, installe le serveur sur ton VPS (voir LISEZMOI.md), puis colle son adresse dans ',
-      h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); go('settings'); } }, 'Réglages'), '.') : null,
-    e.error ? h('div', { class: 'card', style: 'border-color:var(--danger)' }, h('b', { class: 'danger-text' }, 'Pronote n\'a pas pu être chargé'), h('div', { class: 'small', style: 'overflow-wrap:anywhere' }, e.error)) : null,
-    e.loading ? h('div', { class: 'muted small' }, 'Chargement de Pronote…') : null,
+    !hasAny ? h('div', { class: 'card' }, h('b', null, 'Importe ton emploi du temps'),
+      h('div', { class: 'small muted', style: 'line-height:1.5' }, 'Dans Pronote : onglet Emploi du temps → icône iCal (exporter) → télécharge le fichier .ics. Puis choisis-le ici. À refaire quand l\'EDT change.'),
+      h('button', { class: 'btn sm', onclick: pickIcsFile }, 'Importer un fichier .ics')) : null,
+    e.error ? h('div', { class: 'card', style: 'border-color:var(--danger)' }, h('b', { class: 'danger-text' }, 'L\'emploi du temps n\'a pas pu être mis à jour'), h('div', { class: 'small', style: 'overflow-wrap:anywhere' }, e.error)) : null,
+    e.loading ? h('div', { class: 'muted small' }, 'Import en cours…') : null,
     items.length ? h('div', { style: 'display:flex;flex-direction:column;gap:10px' }, items.map((it) => it.type === 'f'
       ? h('div', { class: 'slot' }, h('div', { class: 'h' }, hhmm(it.f.start)), h('div', { class: 'free' }, `Libre · ${L.fmtMin(it.f.min)}`))
-      : lessonRow(it.l, hhmm))) : (e.data && !e.loading ? h('div', { class: 'empty-main' }, 'Pas de cours ce jour-là.') : null),
+      : lessonRow(it.l, hhmm))) : (hasAny && !e.loading ? h('div', { class: 'empty-main' }, wkData ? 'Pas de cours ce jour-là.' : 'Pas de cours importé pour cette semaine.') : null),
     h('div', null,
       h('div', { class: 'label', style: 'margin:8px 0 4px' }, `Tâches · ${L.dayLabel(e.sel, S.today)}`),
       tasks.length ? tasks.map(taskRow) : h('div', { class: 'muted small' }, 'Aucune tâche ce jour-là.')),
-    e.data && e.data.fetchedAt ? h('div', { class: 'xs muted row' }, icon('refresh', 13), `Pronote synchronisé ${new Date(e.data.fetchedAt).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`) : null);
+    wkData && wkData.updatedAt && wkData.updatedAt.toDate ? h('div', { class: 'xs muted row' }, icon('refresh', 13), `Importé ${wkData.updatedAt.toDate().toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`) : null);
 }
 function lessonRow(l, hhmm) {
   const day = L.dayKey(new Date(l.start));
@@ -753,21 +768,25 @@ function viewBilan() {
 // ---------- Réglages ----------
 function viewSettings() {
   const theme = (() => { try { return localStorage.getItem('theme') || 'auto'; } catch { return 'auto'; } })();
-  const urlInput = h('input', { class: 'input', type: 'url', placeholder: 'https://pronote.ton-domaine.fr', value: S.settings.serverUrl || '' });
+  const urlInput = h('input', { class: 'input', type: 'url', placeholder: 'Lien iCal Pronote (optionnel)', value: S.settings.icalUrl || '' });
   const JS = ['D', 'L', 'M', 'M', 'J', 'V', 'S'];
   return h('div', { class: 'page', style: 'padding-bottom:30px' },
     backBar('Réglages'),
     h('div', { class: 'field' }, h('span', null, 'Thème'), h('div', { class: 'pills' },
       [['auto', 'Auto'], ['light', 'Clair'], ['dark', 'Sombre']].map(([v, l]) => h('button', { class: `pill${theme === v ? ' on' : ''}`, onclick: () => { applyTheme(v); render(); } }, l)))),
-    h('div', { class: 'field' }, h('span', null, 'Adresse de ton serveur Pronote (VPS)'), urlInput,
+    h('div', { class: 'field' }, h('span', null, 'Emploi du temps Pronote'),
+      h('div', { class: 'small muted', style: 'line-height:1.5' }, 'Pronote → onglet Emploi du temps → icône iCal. Télécharge le fichier .ics et importe-le, ou colle le lien iCal : le site essaiera de se mettre à jour tout seul (ça ne marche que si Pronote l\'autorise).'),
+      h('button', { class: 'btn sm', onclick: pickIcsFile }, 'Importer un fichier .ics'),
+      urlInput,
       h('div', { class: 'row' },
-        h('button', { class: 'btn sm', onclick: async () => {
-          const u = L.safeUrl(urlInput.value.trim());
-          if (urlInput.value.trim() && (!u || !u.startsWith('https://'))) return showError('Adresse du serveur', new Error('Elle doit commencer par https:// (obligatoire pour la sécurité et pour que le navigateur accepte).'));
-          await saveSettings({ serverUrl: u ? u.replace(/\/+$/, '') : '' });
-          S.settings.serverUrl = u ? u.replace(/\/+$/, '') : '';
-          toast('Adresse enregistrée'); S.edt.data = null; loadEdt(true);
-        } }, 'Enregistrer et tester'))),
+        h('button', { class: 'btn sm line', onclick: async () => {
+          const raw = urlInput.value.trim();
+          const u = L.safeUrl(raw);
+          if (raw && (!u || !u.startsWith('https://'))) return showError('Lien iCal', new Error('Le lien doit commencer par https://'));
+          await saveSettings({ icalUrl: u || '' });
+          S.settings.icalUrl = u || '';
+          if (u) { toast('Lien enregistré, test…'); refreshFromLink(false); } else toast('Lien retiré');
+        } }, 'Enregistrer le lien et tester'))),
     h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
       h('div', { class: 'label' }, 'Tâches récurrentes'),
       S.recurring.length ? S.recurring.map((r) => h('div', { class: 'line-item' },

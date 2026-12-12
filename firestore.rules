@@ -104,12 +104,26 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // ---------- Réglages, statistiques, devoirs Pronote importés ----------
+      // ---------- Emploi du temps importé (une semaine par document, clé = lundi) ----------
+      match /edt/{week} {
+        function validEdt() {
+          return d().keys().hasOnly(['lessons','source','updatedAt'])
+            && d().lessons is list && d().lessons.size() <= 150
+            && (!('source' in d()) || d().source in ['fichier','lien'])
+            && stamp();
+        }
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid) && isDay(week) && validEdt();
+        allow delete: if isOwner(uid);
+      }
+
+      // ---------- Réglages, statistiques ----------
       match /meta/{docId} {
         function validSettings() {
-          return d().keys().hasOnly(['theme','serverUrl','lastReportDay','lastRecGen','weekGoal','weekGoalWeek','bilanWeek','updatedAt'])
+          return d().keys().hasOnly(['theme','serverUrl','icalUrl','lastReportDay','lastRecGen','weekGoal','weekGoalWeek','bilanWeek','updatedAt'])
             && (!('theme' in d()) || d().theme in ['auto','light','dark'])
             && (!('serverUrl' in d()) || d().serverUrl == '' || (d().serverUrl is string && d().serverUrl.size() <= 300 && d().serverUrl.matches('^https://.+')))
+            && (!('icalUrl' in d()) || d().icalUrl == '' || (d().icalUrl is string && d().icalUrl.size() <= 1000 && d().icalUrl.matches('^https://.+')))
             && (!('lastReportDay' in d()) || isDay(d().lastReportDay))
             && (!('lastRecGen' in d()) || isDay(d().lastRecGen))
             && (!('weekGoal' in d()) || strOrNull(d().weekGoal, 150))
