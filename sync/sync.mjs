@@ -76,7 +76,22 @@ try {
   await statusRef.set({ ok: true, error: null, lastRun: FieldValue.serverTimestamp(), lastSuccess: FieldValue.serverTimestamp(), weeks: WEEKS, count }, { merge: true });
   console.log(`OK : ${count} cours synchronisés sur ${WEEKS} semaines.`);
 } catch (e) {
-  const msg = `${(e && e.name) || 'Erreur'} : ${(e && e.message) || e}`.slice(0, 500);
+  let msg = `${(e && e.name) || 'Erreur'} : ${(e && e.message) || e}`.slice(0, 400);
+  // Diagnostic : Pronote répond-il depuis ce serveur ? (adresse publique du lycée, rien de secret)
+  try {
+    let base = '';
+    try { const q = JSON.parse(PRONOTE_QR || 'null'); if (q && q.url) base = q.url.replace(/\/[^/]*$/, ''); } catch {}
+    if (!base) { const c = (await secretRef.get()).data(); if (c && c.url) base = c.url; }
+    if (base) {
+      const r = await fetch(base + '/mobile.eleve.html?fd=1&login=true', { headers: { 'User-Agent': 'Mozilla/5.0 (iPhone) PRONOTE Mobile APP Version/2.0.11', Cookie: 'appliMobile=1' }, redirect: 'manual' });
+      const txt = (await r.text()).replace(/\s+/g, ' ');
+      const title = (txt.match(/<title>([^<]*)<\/title>/i) || [])[1] || '';
+      const hint = /IP|indisponible|pas disponible|accès refusé|Access denied|Forbidden/i.test(txt) ? ' (Pronote semble refuser ce serveur)' : '';
+      console.log(`Diagnostic : ${new URL(base).host} a répondu ${r.status} « ${title.slice(0, 80)} »${hint}`);
+      console.log('Extrait : ' + txt.slice(0, 300));
+      msg += ` | test direct : HTTP ${r.status}${hint}`;
+    }
+  } catch (d) { console.log('Diagnostic impossible : ' + d.message); }
   console.error('ERREUR synchro : ' + msg);
   await statusRef.set({ ok: false, error: msg, lastRun: FieldValue.serverTimestamp() }, { merge: true });
   process.exit(1);
