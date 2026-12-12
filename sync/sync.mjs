@@ -6,6 +6,7 @@ import { initializeApp, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { randomUUID } from 'node:crypto';
+import { defaultFetcher } from '@literate.ink/utilities';
 
 const WEEKS = 10; // semaines synchronisées à partir de la semaine en cours
 const { FIREBASE_SA, OWNER_EMAIL, PRONOTE_QR, PRONOTE_PIN, FORCE_QR } = process.env;
@@ -18,6 +19,16 @@ try { sa = JSON.parse(FIREBASE_SA); } catch { fail('FIREBASE_SA n\'est pas un JS
 initializeApp({ credential: cert(sa) });
 const db = getFirestore();
 
+// Pronote 2026.2 ajoute un « ; » après Start({...}) dans sa page mobile, ce que Pawnote 1.6 ne sait pas lire
+// (il cherche « )}catch »). On corrige la page à la volée avant que Pawnote la lise.
+const fetcher = async (req) => {
+  const res = await defaultFetcher(req);
+  if (typeof res.content === 'string' && /\/mobile\.[a-z]+\.html/.test(String(req.url))) {
+    res.content = res.content.replace(/\)\s*;\s*\}\s*catch/g, ')}catch');
+  }
+  return res;
+};
+
 const pad = (n) => String(n).padStart(2, '0');
 const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 function mondayOf(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
@@ -29,7 +40,7 @@ const secretRef = db.doc(`pronoteSecrets/${uid}`);
 const statusRef = db.doc(`users/${uid}/meta/sync`);
 
 try {
-  const session = pronote.createSessionHandle();
+  const session = pronote.createSessionHandle(fetcher);
   let creds = (await secretRef.get()).data();
   let info;
   if (PRONOTE_QR && PRONOTE_PIN && (!creds || FORCE_QR === '1')) {
