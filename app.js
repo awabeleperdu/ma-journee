@@ -213,7 +213,7 @@ function afterData() {
   clearTimeout(afterTimer);
   afterTimer = setTimeout(() => {
     render();
-    if (S.loaded.tasks && S.loaded.settings) { dailyJobs(); updateValidity(); }
+    if (S.loaded.tasks && S.loaded.settings) { checkHashImport(); dailyJobs(); updateValidity(); }
   }, 60);
 }
 
@@ -590,13 +590,16 @@ function viewSession() {
 async function importIcsText(text, source) {
   const all = L.parseIcs(text);
   if (!all.length) throw new Error("Aucun cours trouvé dans ce fichier. Vérifie que c'est bien l'export iCal (.ics) de l'emploi du temps Pronote.");
+  return importLessons(all, source);
+}
+async function importLessons(all, source) {
   const min = L.addDays(L.mondayOf(S.today), -7), max = L.addDays(L.mondayOf(S.today), 7 * 30);
   const weeks = Object.entries(L.groupByWeek(all)).filter(([wk]) => wk >= min && wk <= max);
   const batch = F.writeBatch(db);
   for (const [wk, ls] of weeks) {
     batch.set(ref('edt', wk), {
       lessons: ls.slice(0, 150).map((l) => ({ id: l.id, subject: l.subject, start: l.start, end: l.end, rooms: l.rooms, teachers: l.teachers, canceled: l.canceled })),
-      source, updatedAt: now()
+      source: source === 'lien' ? 'lien' : 'fichier', updatedAt: now()
     });
   }
   await batch.commit();
@@ -639,6 +642,35 @@ async function refreshFromLink(silent) {
     S.edt.error = e.message; if (!silent) showError('Mise à jour de l\'EDT', e);
   } finally { S.edt.loading = false; render(); }
 }
+// Import direct depuis la page Pronote : le lien #import=<données> est fabriqué dans l'onglet Pronote.
+// Rien n'est écrit sans confirmation (un lien piégé ne peut pas remplacer l'EDT en silence).
+let hashImportDone = false;
+function checkHashImport() {
+  if (hashImportDone || !location.hash.startsWith('#import=')) return;
+  hashImportDone = true;
+  const raw = location.hash.slice(8);
+  history.replaceState(null, '', location.pathname + location.search);
+  let rows;
+  try {
+    const b64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(b64);
+    rows = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+  } catch (e) { return showError('Import depuis Pronote', new Error('Lien d\'import illisible.')); }
+  const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+  const lessons = (Array.isArray(rows) ? rows : []).slice(0, 2000).filter((r) => Array.isArray(r) && Number.isFinite(r[0]) && Number.isFinite(r[1]) && r[1] > r[0])
+    .map((r, i) => ({ id: `p${r[0]}-${i}`, start: r[0], end: r[1], subject: (str(r[2], 110) || 'Cours') + (r[6] ? ' (DS)' : ''), teachers: r[3] ? [str(r[3], 80)] : [], rooms: r[4] ? [str(r[4], 40)] : [], canceled: !!r[7], status: str(r[5], 60) }));
+  if (!lessons.length) return showError('Import depuis Pronote', new Error('Aucun cours dans le lien.'));
+  const first = L.dayKey(new Date(lessons[0].start)), last = L.dayKey(new Date(lessons[lessons.length - 1].start));
+  const ov = sheet(h('h2', null, 'Importer ton emploi du temps ?'),
+    h('div', { class: 'muted', style: 'line-height:1.5' }, `${lessons.length} cours venant de Pronote, du ${L.longDate(first).toLowerCase()} au ${L.longDate(last).toLowerCase()}. Les semaines concernées seront remplacées.`),
+    h('button', { class: 'btn', onclick: async () => {
+      ov.remove();
+      try { const r = await importLessons(lessons, 'fichier'); toast(`${r.count} cours importés (${r.weeks} semaines)`); go('edt'); }
+      catch (e) { showError('Import depuis Pronote', e); }
+    } }, 'Importer'),
+    h('button', { class: 'btn ghost', onclick: () => ov.remove() }, 'Annuler'));
+}
+
 // Mise à jour automatique une fois par jour si le lien a déjà marché sur cet appareil
 setTimeout(() => {
   try { const ok = localStorage.getItem('icalOk'); if (ok && ok !== S.today && S.user && S.settings.icalUrl) refreshFromLink(true); } catch {}
