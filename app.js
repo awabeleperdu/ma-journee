@@ -601,18 +601,23 @@ async function importIcsText(text, source) {
   await batch.commit();
   return { count: weeks.reduce((n, [, ls]) => n + ls.length, 0), weeks: weeks.length };
 }
-function pickIcsFile() {
-  const inp = h('input', { type: 'file', accept: '.ics,text/calendar', style: 'display:none' });
-  inp.addEventListener('change', async () => {
-    const f = inp.files && inp.files[0];
-    inp.remove();
+async function handleIcsFile(f) {
     if (!f) return;
     if (f.size > 5 * 1024 * 1024) return showError('Import EDT', new Error('Fichier trop gros (5 Mo max).'));
     S.edt.loading = true; S.edt.error = null; render();
     try { const r = await importIcsText(await f.text(), 'fichier'); toast(`${r.count} cours importés (${r.weeks} semaines)`); }
     catch (e) { S.edt.error = e.message; showError('Import EDT', e); }
     finally { S.edt.loading = false; render(); }
-  });
+}
+// Bouton « Importer un fichier .ics » : un vrai champ fichier (plus fiable sur téléphone)
+function icsButton(cls = 'btn sm') {
+  const inp = h('input', { type: 'file', accept: '.ics,text/calendar', 'aria-label': 'Fichier iCal de l\'emploi du temps', style: 'position:absolute;width:1px;height:1px;opacity:0;overflow:hidden' });
+  inp.addEventListener('change', () => { const f = inp.files && inp.files[0]; inp.value = ''; handleIcsFile(f); });
+  return h('label', { class: cls, style: 'position:relative;cursor:pointer' }, inp, 'Importer un fichier .ics');
+}
+function pickIcsFile() {
+  const inp = h('input', { type: 'file', accept: '.ics,text/calendar', style: 'display:none' });
+  inp.addEventListener('change', () => { const f = inp.files && inp.files[0]; inp.remove(); handleIcsFile(f); });
   document.body.append(inp);
   inp.click();
 }
@@ -658,7 +663,7 @@ function viewEdt() {
       h('button', { class: 'icon-btn', style: 'width:36px;height:36px', 'aria-label': 'Semaine suivante', onclick: () => setWeek(1) }, icon('right', 16))),
     !hasAny ? h('div', { class: 'card' }, h('b', null, 'Importe ton emploi du temps'),
       h('div', { class: 'small muted', style: 'line-height:1.5' }, 'Dans Pronote : onglet Emploi du temps → icône iCal (exporter) → télécharge le fichier .ics. Puis choisis-le ici. À refaire quand l\'EDT change.'),
-      h('button', { class: 'btn sm', onclick: pickIcsFile }, 'Importer un fichier .ics')) : null,
+      icsButton()) : null,
     e.error ? h('div', { class: 'card', style: 'border-color:var(--danger)' }, h('b', { class: 'danger-text' }, 'L\'emploi du temps n\'a pas pu être mis à jour'), h('div', { class: 'small', style: 'overflow-wrap:anywhere' }, e.error)) : null,
     e.loading ? h('div', { class: 'muted small' }, 'Import en cours…') : null,
     items.length ? h('div', { style: 'display:flex;flex-direction:column;gap:10px' }, items.map((it) => it.type === 'f'
@@ -776,7 +781,7 @@ function viewSettings() {
       [['auto', 'Auto'], ['light', 'Clair'], ['dark', 'Sombre']].map(([v, l]) => h('button', { class: `pill${theme === v ? ' on' : ''}`, onclick: () => { applyTheme(v); render(); } }, l)))),
     h('div', { class: 'field' }, h('span', null, 'Emploi du temps Pronote'),
       h('div', { class: 'small muted', style: 'line-height:1.5' }, 'Pronote → onglet Emploi du temps → icône iCal. Télécharge le fichier .ics et importe-le, ou colle le lien iCal : le site essaiera de se mettre à jour tout seul (ça ne marche que si Pronote l\'autorise).'),
-      h('button', { class: 'btn sm', onclick: pickIcsFile }, 'Importer un fichier .ics'),
+      icsButton(),
       urlInput,
       h('div', { class: 'row' },
         h('button', { class: 'btn sm line', onclick: async () => {
