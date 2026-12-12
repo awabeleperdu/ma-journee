@@ -86,9 +86,14 @@ try {
       const r = await fetch(base + '/mobile.eleve.html?fd=1&login=true', { headers: { 'User-Agent': 'Mozilla/5.0 (iPhone) PRONOTE Mobile APP Version/2.0.11', Cookie: 'appliMobile=1' }, redirect: 'manual' });
       const txt = (await r.text()).replace(/\s+/g, ' ');
       const title = (txt.match(/<title>([^<]*)<\/title>/i) || [])[1] || '';
-      const hint = /IP|indisponible|pas disponible|accès refusé|Access denied|Forbidden/i.test(txt) ? ' (Pronote semble refuser ce serveur)' : '';
+      const hint = /adresse IP est provisoirement suspendue|site n'est pas disponible|momentanément indisponible|Access denied|Forbidden/i.test(txt) ? ' (Pronote semble refuser ce serveur)' : '';
       console.log(`Diagnostic : ${new URL(base).host} a répondu ${r.status} « ${title.slice(0, 80)} »${hint}`);
-      console.log('Extrait : ' + txt.slice(0, 300));
+      const raw = txt.replace(/ /g, '');
+      const vm = txt.match(/>PRONOTE (\d+\.\d+\.\d+)/);
+      console.log(`Version trouvée : ${vm ? vm[1] : 'AUCUNE'} | Start( à ${raw.indexOf('Start(')} | )}catch à ${raw.indexOf(')}catch')}`);
+      const i = raw.indexOf('Start(');
+      if (i >= 0) console.log('Début Start : ' + raw.slice(i, i + 160).replace(/"[A-F0-9]{40,}"/g, '"…"'));
+      console.log('Autour de PRONOTE : ' + ((txt.match(/.{0,80}PRONOTE \d{4}.{0,40}/) || [''])[0]));
       msg += ` | test direct : HTTP ${r.status}${hint}`;
     }
   } catch (d) { console.log('Diagnostic impossible : ' + d.message); }
