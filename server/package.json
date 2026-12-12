@@ -1,0 +1,16 @@
+{
+  "name": "ma-journee-pronote",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Petit serveur qui lit ton emploi du temps et tes devoirs Pronote (via Pawnote) pour le site Ma journée",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "setup": "node setup.js",
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.7.0",
+    "pawnote": "^1.6.2"
+  }
+}

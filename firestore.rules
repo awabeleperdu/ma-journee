@@ -1,0 +1,145 @@
+rules_version = '2';
+
+// Règles du site « Ma journée ».
+// Principe : chaque utilisateur connecté ne peut lire et écrire QUE ses propres données (users/{son uid}/...),
+// et chaque document est vérifié champ par champ (types, tailles, valeurs autorisées).
+// Tout ce qui n'est pas explicitement autorisé ici est refusé.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Outils ----------
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+    function d() { return request.resource.data; }
+    function isDay(v) { return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+    function isDayOrNull(v) { return v == null || isDay(v); }
+    function str(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
+    function strOrNull(v, max) { return v == null || (v is string && v.size() <= max); }
+    function urlOrNull(v) { return v == null || (v is string && v.size() <= 500 && v.matches('^https?://.+')); }
+    function intIn(v, lo, hi) { return v is int && v >= lo && v <= hi; }
+    function numIn(v, lo, hi) { return (v is int || v is float) && v >= lo && v <= hi; }
+    function stamp() { return d().updatedAt == request.time; }
+    function goodId(id) { return id.size() <= 120 && id.matches('^[A-Za-z0-9_-]+$'); }
+
+    match /users/{uid} {
+      // Le document racine n'est pas utilisé.
+      allow read, write: if false;
+
+      // ---------- Tâches ----------
+      match /tasks/{id} {
+        function validTask() {
+          return d().keys().hasOnly(['title','cat','date','time','main','done','doneDay','createdDay','est','spent','timerStart','reports','source','link','updatedAt'])
+            && d().keys().hasAll(['title','cat','date','main','done','createdDay','est','spent','reports','source','updatedAt'])
+            && str(d().title, 1, 200)
+            && d().cat in ['bts','projets','perso']
+            && isDayOrNull(d().date)
+            && (!('time' in d()) || d().time == null || (d().time is string && d().time.matches('^[0-9]{2}:[0-9]{2}$')))
+            && d().main is bool && d().done is bool
+            && (!('doneDay' in d()) || isDayOrNull(d().doneDay))
+            && isDay(d().createdDay)
+            && intIn(d().est, 0, 1440)
+            && numIn(d().spent, 0, 10000000)
+            && (!('timerStart' in d()) || d().timerStart == null || numIn(d().timerStart, 0, 99999999999999))
+            && intIn(d().reports, 0, 9999)
+            && d().source in ['manual','pronote','recurring','exam']
+            && (!('link' in d()) || urlOrNull(d().link))
+            && stamp();
+        }
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid) && goodId(id) && validTask();
+        allow delete: if isOwner(uid);
+      }
+
+      // ---------- Révisions (BTS + Coran) ----------
+      match /revisions/{id} {
+        function validRev() {
+          return d().keys().hasOnly(['title','kind','link','step','nextDate','lastDay','count','spent','createdDay','updatedAt'])
+            && d().keys().hasAll(['title','kind','step','nextDate','count','spent','createdDay','updatedAt'])
+            && str(d().title, 1, 200)
+            && d().kind in ['bts','coran']
+            && (!('link' in d()) || urlOrNull(d().link))
+            && intIn(d().step, 0, 20)
+            && isDay(d().nextDate)
+            && (!('lastDay' in d()) || isDayOrNull(d().lastDay))
+            && intIn(d().count, 0, 100000)
+            && numIn(d().spent, 0, 100000000)
+            && isDay(d().createdDay)
+            && stamp();
+        }
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid) && goodId(id) && validRev();
+        allow delete: if isOwner(uid);
+      }
+
+      // ---------- Tâches récurrentes ----------
+      match /recurring/{id} {
+        function validRec() {
+          return d().keys().hasOnly(['title','cat','est','days','active','updatedAt'])
+            && d().keys().hasAll(['title','cat','est','days','active','updatedAt'])
+            && str(d().title, 1, 200)
+            && d().cat in ['bts','projets','perso']
+            && intIn(d().est, 0, 1440)
+            && d().days is list && d().days.size() >= 1 && d().days.size() <= 7
+            && d().days.hasOnly([0,1,2,3,4,5,6])
+            && d().active is bool
+            && stamp();
+        }
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid) && goodId(id) && validRec();
+        allow delete: if isOwner(uid);
+      }
+
+      // ---------- Points par jour ----------
+      match /days/{day} {
+        function validDay() {
+          return d().keys().hasOnly(['awarded','valid','updatedAt'])
+            && (!('awarded' in d()) || (d().awarded is map && d().awarded.size() <= 300))
+            && (!('valid' in d()) || d().valid is bool)
+            && stamp();
+        }
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid) && isDay(day) && validDay();
+        allow delete: if false;
+      }
+
+      // ---------- Réglages, statistiques, devoirs Pronote importés ----------
+      match /meta/{docId} {
+        function validSettings() {
+          return d().keys().hasOnly(['theme','serverUrl','lastReportDay','lastRecGen','weekGoal','weekGoalWeek','bilanWeek','updatedAt'])
+            && (!('theme' in d()) || d().theme in ['auto','light','dark'])
+            && (!('serverUrl' in d()) || d().serverUrl == '' || (d().serverUrl is string && d().serverUrl.size() <= 300 && d().serverUrl.matches('^https://.+')))
+            && (!('lastReportDay' in d()) || isDay(d().lastReportDay))
+            && (!('lastRecGen' in d()) || isDay(d().lastRecGen))
+            && (!('weekGoal' in d()) || strOrNull(d().weekGoal, 150))
+            && (!('weekGoalWeek' in d()) || isDay(d().weekGoalWeek))
+            && (!('bilanWeek' in d()) || isDay(d().bilanWeek))
+            && stamp();
+        }
+        function validStats() {
+          return d().keys().hasOnly(['ratios','updatedAt'])
+            && d().ratios is map && d().ratios.keys().hasOnly(['bts','projets','perso'])
+            && stamp();
+        }
+        function validPronote() {
+          return d().keys().hasOnly(['hw','updatedAt'])
+            && d().hw is map && d().hw.size() <= 500
+            && stamp();
+        }
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid) && (
+          (docId == 'settings' && validSettings()) ||
+          (docId == 'stats' && validStats()) ||
+          (docId == 'pronote' && validPronote())
+        );
+        allow delete: if false;
+      }
+    }
+
+    // Tout le reste : interdit.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
