@@ -708,12 +708,12 @@ function viewEdt() {
     syncLine(),
     wkData && wkData.updatedAt && wkData.updatedAt.toDate ? h('div', { class: 'xs muted row' }, icon('refresh', 13), `${wkData.source === 'pronote' ? 'Synchronisé' : 'Importé'} ${wkData.updatedAt.toDate().toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`) : null);
 }
-// État de la synchro automatique (GitHub Actions, toutes les 2 h)
+// État de la synchro automatique (GitHub Actions, toutes les heures)
 function syncLine() {
   const y = S.sync;
   if (!y) return null;
   const when = (t) => (t && t.toDate ? t.toDate().toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'jamais');
-  if (y.ok) return h('div', { class: 'xs muted' }, `Synchro Pronote automatique toutes les 2 h · dernière réussie : ${when(y.lastSuccess)}`);
+  if (y.ok) return h('div', { class: 'xs muted' }, `Synchro Pronote automatique toutes les heures · dernière réussie : ${when(y.lastSuccess)}`);
   return h('div', { class: 'card', style: 'border-color:var(--danger)' },
     h('b', { class: 'danger-text' }, 'La synchro automatique avec Pronote a échoué'),
     h('div', { class: 'small', style: 'overflow-wrap:anywhere' }, y.error || 'Erreur inconnue'),

@@ -1,6 +1,6 @@
 // Service worker : garde le site disponible hors-ligne.
 // Change VERSION à chaque mise en ligne pour forcer la mise à jour sur le téléphone.
-const VERSION = 'v5';
+const VERSION = 'v6';
 const CACHE = 'ma-journee-' + VERSION;
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'logic.js', 'config.js', 'theme.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 

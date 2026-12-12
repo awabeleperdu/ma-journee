@@ -7,7 +7,7 @@ Site : **https://awabeleperdu.github.io/ma-journee/**
 - Projet Firebase **ma-journee-259b1** (plan gratuit Spark, séparé de Hifz) : connexion Google activée, base Firestore à Paris (europe-west9) en mode production, règles de `firestore.rules` publiées, appli web enregistrée, domaine `awabeleperdu.github.io` autorisé.
 - `config.js` est rempli avec la configuration de ce projet.
 - Le code est sur GitHub, servi par GitHub Pages depuis la racine du dépôt.
-- Emploi du temps : synchro automatique toutes les 2 h via GitHub Actions (gratuit, sans serveur).
+- Emploi du temps : synchro automatique toutes les heures via GitHub Actions (gratuit, sans serveur).
 
 Fichiers du dépôt :
 
@@ -37,7 +37,7 @@ par
 
 ## Emploi du temps : synchro automatique avec Pronote
 
-GitHub Actions (gratuit, dossier `sync/` + `.github/workflows/edt.yml`) récupère ton emploi du temps Pronote **toutes les 2 heures** (10 semaines à l'avance, cours annulés et DS compris) et le met dans le site. Seulement l'EDT : ni notes, ni devoirs.
+GitHub Actions (gratuit, dossier `sync/` + `.github/workflows/edt.yml`) récupère ton emploi du temps Pronote **toutes les heureseures** (10 semaines à l'avance, cours annulés et DS compris) et le met dans le site. Seulement l'EDT : ni notes, ni devoirs.
 
 Mise en place (une seule fois), dans GitHub → dépôt `ma-journee` → Settings → Secrets and variables → Actions → **New repository secret** :
 

@@ -1,4 +1,4 @@
-// Synchro automatique de l'emploi du temps Pronote → Firestore (lancée par GitHub Actions toutes les 2 h).
+// Synchro automatique de l'emploi du temps Pronote → Firestore (lancée par GitHub Actions toutes les heures).
 // Ne récupère QUE l'emploi du temps. Connexion par QR code la première fois, puis par jeton renouvelé à chaque passage.
 // Le jeton Pronote est rangé dans pronoteSecrets/{uid}, que les règles Firestore interdisent à tout client (seul ce script y accède).
 import * as pronote from 'pawnote';

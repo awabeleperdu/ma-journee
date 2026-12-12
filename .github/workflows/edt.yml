@@ -2,7 +2,7 @@ name: Synchro EDT Pronote
 
 on:
   schedule:
-    - cron: "7 */2 * * *"   # toutes les 2 heures
+    - cron: "7 * * * *"   # toutes les heures
   workflow_dispatch:         # bouton « Run workflow » pour lancer à la main
 
 concurrency:
